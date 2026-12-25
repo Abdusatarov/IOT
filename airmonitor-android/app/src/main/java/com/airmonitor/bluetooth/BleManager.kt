@@ -68,6 +68,7 @@ class BleManager(private val context: Context) {
 
 
     private val frames = BleJsonFrames()
+    private val gpsCache = com.airmonitor.location.GpsGraceCache()
 
     private var gatt: BluetoothGatt? = null
 
@@ -146,6 +147,7 @@ class BleManager(private val context: Context) {
             if (status == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
 
                 frames.reset()
+                gpsCache.reset()
                 _reading.value = null
 
                 _status.value = "Connected вЂ” requesting MTU..."
@@ -161,6 +163,7 @@ class BleManager(private val context: Context) {
                 reportError("Disconnected from device (GATT status: $status)")
 
                 frames.reset()
+                gpsCache.reset()
                 _reading.value = null
 
                 g.close()
@@ -360,6 +363,7 @@ class BleManager(private val context: Context) {
         gatt = null
 
         frames.reset()
+        gpsCache.reset()
         _reading.value = null
         _status.value = "Disconnected"
 
@@ -371,7 +375,8 @@ class BleManager(private val context: Context) {
         val elapsed = android.os.SystemClock.elapsedRealtime()
         try {
             for (json in frames.append(bytes, elapsed)) {
-                val value = SensorPayload.parse(json, elapsed)
+                val parsed = SensorPayload.parse(json, elapsed)
+                val value = parsed.copy(gps = gpsCache.update(parsed.deviceId, parsed.gps, elapsed))
                 _rawPayload.value = json
                 _reading.value = value
                 _status.value = "Connected - receiving data"

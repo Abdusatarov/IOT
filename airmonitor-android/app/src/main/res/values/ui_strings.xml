@@ -82,4 +82,9 @@
     <string name="auto_saved_phone">Saved with phone coordinates (GPS module not ready)</string>
     <string name="gps_time_module">Measurement time: GPS UTC</string>
     <string name="gps_time_phone">Measurement time: phone</string>
+    <string name="gps_module_last_known">GPS module: last known position, %1$s s ago (5-minute hold)</string>
+    <string name="gps_time_estimated">Measurement time: advanced from last GPS UTC fix</string>
+    <string name="auto_saved_last_module">Saved with last known GPS module position (within 5 minutes)</string>
+    <string name="gps_time_station">Measurement time: ESP32 clock, synchronized by GPS</string>
+    <string name="gps_time_station_holdover">Measurement time: ESP32 clock running without GPS</string>
 </resources>

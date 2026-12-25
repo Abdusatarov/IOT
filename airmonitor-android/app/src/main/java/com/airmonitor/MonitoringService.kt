@@ -67,13 +67,14 @@ class MonitoringService: Service() {
                     val gpsPoint = choice.point
                     val row = Measurement(UUID.randomUUID().toString(), reading.deviceId, reading.temperature,
                         reading.humidity, reading.mq135Raw, gpsPoint?.latitude, gpsPoint?.longitude,
-                        gpsPoint?.altitude, gpsPoint?.accuracy, LocationSelection.measuredAt(choice, reading.gps, receivedAt), false)
+                        gpsPoint?.altitude, gpsPoint?.accuracy, LocationSelection.measuredAt(choice, reading.gps, receivedAt, now - reading.receivedElapsedMs, reading.deviceTimeMillis), false)
                     scope.launch {
                         try {
                             runtime.db.measurementDao().insert(row)
                             android.util.Log.i("AirMonitorCollection", "Measurement saved automatically; gps=${gpsPoint != null}")
                             runtime.collectionStatus.value = UiLanguage.wrap(this@MonitoringService).getString(when (choice.source) {
                                 com.airmonitor.location.LocationSource.MODULE -> R.string.auto_saved_module
+                                com.airmonitor.location.LocationSource.MODULE_LAST_KNOWN -> R.string.auto_saved_last_module
                                 com.airmonitor.location.LocationSource.PHONE -> R.string.auto_saved_phone
                                 else -> R.string.auto_saved_no_gps
                             })

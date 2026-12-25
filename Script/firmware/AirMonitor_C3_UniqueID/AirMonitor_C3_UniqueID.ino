@@ -5,6 +5,8 @@
 #include <BLE2902.h>
 #include <DHT.h>
 #include <TinyGPS++.h>
+#include <time.h>
+#include <esp_timer.h>
 
 // =====================================================
 // ПИНЫ ESP32-C3 SUPERMINI
@@ -87,11 +89,52 @@ uint32_t lastGpsSentence = 0;
 uint32_t lastMeasurement = 0;
 bool firstMeasurement = true;
 
+// UTC belongs to the station. After one GPS sync it advances without GPS or phone.
+// RAM anchors are intentionally invalid after power loss: do not fabricate an epoch.
+bool stationClockReady = false;
+int64_t stationUtcAnchorMs = 0;
+int64_t stationMonoAnchorMs = 0;
+int64_t stationLastSyncMs = 0;
+
+int64_t monotonicMs() { return esp_timer_get_time() / 1000; }
+
+void syncStationClock() {
+  if (!gps.date.isValid() || !gps.time.isValid() || gps.date.age() >= 1500 || gps.time.age() >= 1500 ||
+      gps.date.year() < 2020 || gps.date.year() > 2099 || gps.time.second() >= 60) return;
+  struct tm utc = {};
+  utc.tm_year = gps.date.year() - 1900;
+  utc.tm_mon = gps.date.month() - 1;
+  utc.tm_mday = gps.date.day();
+  utc.tm_hour = gps.time.hour();
+  utc.tm_min = gps.time.minute();
+  utc.tm_sec = gps.time.second();
+  const time_t seconds = mktime(&utc);  // setup() explicitly sets UTC0, independent of local timezone.
+  if (seconds < 1577836800LL || seconds > 4102444799LL) return;
+  const int64_t now = monotonicMs();
+  stationUtcAnchorMs = (int64_t)seconds * 1000 + gps.time.centisecond() * 10 + gps.time.age();
+  stationMonoAnchorMs = now;
+  stationLastSyncMs = now;
+  if (!stationClockReady) Serial.println("STATION UTC CLOCK SYNCHRONIZED WITH GPS");
+  stationClockReady = true;
+}
+
+String stationTimeJson() {
+  if (!stationClockReady) return "null";
+  const int64_t utcMs = stationUtcAnchorMs + (monotonicMs() - stationMonoAnchorMs);
+  const time_t seconds = (time_t)(utcMs / 1000);
+  struct tm utc = {};
+  if (!gmtime_r(&seconds, &utc)) return "null";
+  char stamp[32];
+  snprintf(stamp, sizeof(stamp), "\"%04d-%02d-%02dT%02d:%02d:%02d.%03dZ\"",
+           utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec, (int)(utcMs % 1000));
+  return String(stamp);
+}
+
 void updateGPS() {
   while (gpsSerial.available()) {
     if (!gps.encode((char)gpsSerial.read())) continue;
-    if (gpRmcStatus.isUpdated()) { gpsCurrentFix = gpRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); }
-    if (gnRmcStatus.isUpdated()) { gpsCurrentFix = gnRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); }
+    if (gpRmcStatus.isUpdated()) { gpsCurrentFix = gpRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); if (gpsCurrentFix) syncStationClock(); }
+    if (gnRmcStatus.isUpdated()) { gpsCurrentFix = gnRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); if (gpsCurrentFix) syncStationClock(); }
     if (gpGgaQuality.isUpdated()) { gpsCurrentFix = atoi(gpGgaQuality.value()) > 0; lastGpsSentence = millis(); }
     if (gnGgaQuality.isUpdated()) { gpsCurrentFix = atoi(gnGgaQuality.value()) > 0; lastGpsSentence = millis(); }
   }
@@ -227,6 +270,8 @@ class MyServerCallbacks : public BLEServerCallbacks {
 // =====================================================
 
 void setup() {
+  setenv("TZ", "UTC0", 1);
+  tzset();
   Serial.begin(115200);
   deviceId = makeDeviceId();
   delay(1000);
@@ -312,6 +357,7 @@ void loop() {
   float humidity = dht.readHumidity();
 
   int mq135Raw = analogRead(MQ135_PIN);
+  const String sampleUtc = stationTimeJson();
 
   Serial.println();
   Serial.println("--------------------------------");
@@ -356,6 +402,11 @@ void loop() {
 
   json += "\"mq135_raw\":";
   json += String(mq135Raw);
+  json += ",\"measured_at\":";
+  json += sampleUtc;
+  json += ",\"clock_source\":\"";
+  json += !stationClockReady ? "UNSYNCED" : (monotonicMs() - stationLastSyncMs < 5000 ? "GPS_SYNCED" : "GPS_HOLDOVER");
+  json += "\"";
   json += gpsJson();
   json += "}";
 

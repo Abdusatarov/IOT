@@ -82,4 +82,9 @@
     <string name="auto_saved_phone">Сохранено с координатами телефона (GPS-модуль не готов)</string>
     <string name="gps_time_module">Время измерения: GPS, UTC</string>
     <string name="gps_time_phone">Время измерения: телефон</string>
+    <string name="gps_module_last_known">GPS-модуль: последняя известная позиция, %1$s сек. назад (ожидание до 5 минут)</string>
+    <string name="gps_time_estimated">Время измерения: отсчёт от последнего GPS UTC</string>
+    <string name="auto_saved_last_module">Сохранено с последней позицией GPS-модуля (не старше 5 минут)</string>
+    <string name="gps_time_station">Время измерения: часы ESP32, сверены с GPS</string>
+    <string name="gps_time_station_holdover">Время измерения: часы ESP32 продолжают отсчёт без GPS</string>
 </resources>

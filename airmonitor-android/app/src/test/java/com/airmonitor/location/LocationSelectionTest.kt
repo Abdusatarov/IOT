@@ -17,16 +17,18 @@ class LocationSelectionTest {
         assertNull(choice.point!!.accuracy)
     }
     @Test fun searchingMissingAndLastKnownFallBackToPhone() {
-        for (gps in listOf(null, live.copy(status="SEARCHING"), live.copy(status="LAST_KNOWN"))) {
+        for (gps in listOf(null, live.copy(status="SEARCHING"))) {
             val choice = choose(gps)
             assertEquals(LocationSource.PHONE, choice.source)
             assertEquals(phone, choice.point)
         }
     }
-    @Test fun staleFixAndCachedBleReadingExpireAtFiveSeconds() {
+    @Test fun liveFixBecomesLastKnownAndExpiresAtFiveMinutes() {
         assertEquals(LocationSource.MODULE, choose(elapsed=4899).source)
-        assertEquals(LocationSource.PHONE, choose(elapsed=4900).source)
-        for (age in listOf(null, -1L, 5000L, Long.MAX_VALUE))
+        assertEquals(LocationSource.MODULE_LAST_KNOWN, choose(elapsed=4900).source)
+        assertEquals(LocationSource.MODULE_LAST_KNOWN, choose(elapsed=299899).source)
+        assertEquals(LocationSource.PHONE, choose(elapsed=299900).source)
+        for (age in listOf(null, -1L, 300000L, Long.MAX_VALUE))
             assertEquals(LocationSource.PHONE, choose(live.copy(ageMs=age)).source)
         assertEquals(LocationSource.PHONE, choose(elapsed=-1).source)
     }

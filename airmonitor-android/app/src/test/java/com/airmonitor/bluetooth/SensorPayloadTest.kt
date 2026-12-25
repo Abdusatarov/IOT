@@ -63,4 +63,21 @@ class SensorPayloadTest {
     @Test fun oversizedInputIsBounded() {
         assertThrows(IllegalArgumentException::class.java) { BleJsonFrames().append("x".repeat(2049).toByteArray(),1000) }
     }
+    @Test fun stationClockTimestampIsPreservedEvenWhenCoordinatesComeFromPhone() {
+        val stamp="2026-12-04T10:20:31.250Z"
+        val body=old.dropLast(1)+",\"measured_at\":\"$stamp\",\"clock_source\":\"GPS_HOLDOVER\"}"
+        val reading=SensorPayload.parse(body,1000)
+        assertEquals("GPS_HOLDOVER",reading.clockSource)
+        val choice=LocationSelection.choose(reading.gps,1000,2000,com.airmonitor.location.GpsPoint(44.0,77.0,8f,null))
+        assertEquals(LocationSource.PHONE,choice.source)
+        val time=LocationSelection.measuredAt(choice,reading.gps,123L,1000,reading.deviceTimeMillis)
+        assertEquals(java.time.Instant.parse(stamp).toEpochMilli(),time)
+    }
+    @Test fun invalidOrUnsyncedStationClockFallsBackToExistingClockSelection() {
+        for ((stamp,source) in listOf("bad" to "GPS_SYNCED","1970-01-01T00:00:00Z" to "GPS_SYNCED",
+                "2026-12-04T10:20:30Z" to "UNSYNCED")) {
+            val body=old.dropLast(1)+",\"measured_at\":\"$stamp\",\"clock_source\":\"$source\"}"
+            assertNull(SensorPayload.parse(body,1000).deviceTimeMillis)
+        }
+    }
 }

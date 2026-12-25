@@ -4,15 +4,16 @@ import com.airmonitor.location.ModuleGps
 import org.json.JSONObject
 
 data class SensorReading(val deviceId: String, val temperature: Double?, val humidity: Double?, val mq135Raw: Int,
-                         val gps: ModuleGps? = null, val receivedElapsedMs: Long = 0)
+                         val gps: ModuleGps? = null, val receivedElapsedMs: Long = 0,
+                         val deviceTimeMillis: Long? = null, val clockSource: String? = null)
 
 object SensorPayload {
     private fun number(o: JSONObject, key: String): Double? = (o.opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() }
     private fun age(o: JSONObject, key: String): Long? = number(o, key)?.takeIf {
         it >= 0 && it <= 4_294_967_295.0 && it % 1.0 == 0.0
     }?.toLong()
-    private fun utc(o: JSONObject): Long? = try {
-        val text = o.opt("utc") as? String
+    private fun utc(o: JSONObject, key: String = "utc"): Long? = try {
+        val text = o.opt(key) as? String
         // Explicit UTC, plausible GNSS calendar; never silently use a timezone-free value.
         if (text == null || !text.endsWith("Z")) null else java.time.Instant.parse(text).toEpochMilli()
             .takeIf { it in 1_577_836_800_000L..4_102_444_799_999L }
@@ -28,7 +29,9 @@ object SensorPayload {
                 number(g, "satellites")?.takeIf { it in 0.0..999.0 && it % 1.0 == 0.0 }?.toInt(), utc(g))
         }
         return SensorReading(o.optString("device_id", "ESP32-001"), number(o, "temperature"),
-            number(o, "humidity"), o.optInt("mq135_raw", 0), gps, receivedElapsedMs)
+            number(o, "humidity"), o.optInt("mq135_raw", 0), gps, receivedElapsedMs,
+            if (o.optString("clock_source") in listOf("GPS_SYNCED", "GPS_HOLDOVER")) utc(o, "measured_at") else null,
+            o.optString("clock_source").takeIf { it.isNotBlank() })
     }
 }
 
