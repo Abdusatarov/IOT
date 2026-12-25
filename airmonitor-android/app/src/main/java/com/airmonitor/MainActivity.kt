@@ -35,10 +35,14 @@ import com.airmonitor.bluetooth.BleManager
 import com.airmonitor.data.AppDatabase
 import com.airmonitor.data.Measurement
 import com.airmonitor.location.LocationHelper
+import com.airmonitor.location.LocationSelection
+import com.airmonitor.location.LocationSource
 import com.airmonitor.network.ApiClient
 import com.airmonitor.network.ServerSettings
 import com.airmonitor.network.SyncRequest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -81,6 +85,9 @@ fun AirMonitorApp(ble: BleManager, db: AppDatabase, location: LocationHelper) {
     val status by ble.status.collectAsState()
     val reading by ble.reading.collectAsState()
     val rawPayload by ble.rawPayload.collectAsState()
+    var elapsedNow by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) { while (true) { elapsedNow = android.os.SystemClock.elapsedRealtime(); delay(1_000) } }
+    val modulePosition = reading?.let { LocationSelection.module(it.gps, it.receivedElapsedMs, elapsedNow) }
     val list by db.measurementDao().observeAll().collectAsState(initial = emptyList())
     val pending by db.measurementDao().observePendingCount().collectAsState(initial = 0)
     val total by db.measurementDao().observeTotalCount().collectAsState(initial = 0)
@@ -200,6 +207,10 @@ fun AirMonitorApp(ble: BleManager, db: AppDatabase, location: LocationHelper) {
                             Text(stringResource(R.string.humidity_label, reading?.humidity?.let { "%.1f %%".format(it) } ?: "--"))
                             Text("MQ-135 RAW: ${reading?.mq135Raw ?: "--"}")
                             Text(stringResource(R.string.device_label, reading?.deviceId ?: "--"))
+                            Text(stringResource(if (modulePosition != null) R.string.gps_module_live else R.string.gps_phone_fallback))
+                            Text(stringResource(if (modulePosition != null && reading?.gps?.utcMillis != null) R.string.gps_time_module else R.string.gps_time_phone))
+                            Text(stringResource(R.string.gps_satellites, reading?.gps?.satellites?.toString() ?: "--"))
+                            modulePosition?.let { Text(stringResource(R.string.gps_module_coordinates, "%.6f, %.6f".format(it.latitude, it.longitude))) }
                         }
                     }
                 }
@@ -213,7 +224,11 @@ fun AirMonitorApp(ble: BleManager, db: AppDatabase, location: LocationHelper) {
                             scope.launch {
                                 try {
                                     val r = reading ?: return@launch
-                                    val gps = location.getLastLocation()
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    val module = LocationSelection.module(r.gps, r.receivedElapsedMs, now)
+                                    val phone = if (module == null) withTimeoutOrNull(5_000) { location.getLastLocation() } else null
+                                    val choice = LocationSelection.choose(r.gps, r.receivedElapsedMs, android.os.SystemClock.elapsedRealtime(), phone)
+                                    val gps = choice.point
                                     val measurement = Measurement(
                                         measurementId = UUID.randomUUID().toString(),
                                         deviceId = r.deviceId,
@@ -224,12 +239,16 @@ fun AirMonitorApp(ble: BleManager, db: AppDatabase, location: LocationHelper) {
                                         longitude = gps?.longitude,
                                         gpsAccuracyM = gps?.accuracy,
                                         altitudeM = gps?.altitude,
-                                        measuredAt = System.currentTimeMillis(),
+                                        measuredAt = LocationSelection.measuredAt(choice, r.gps, System.currentTimeMillis()),
                                         synced = false
                                     )
                                     db.measurementDao().insert(measurement)
                                     SyncScheduler.now(context)
-                                    message = if (gps == null) context.getString(R.string.saved_no_gps) else context.getString(R.string.saved_ok)
+                                    message = context.getString(when (choice.source) {
+                                        LocationSource.MODULE -> R.string.auto_saved_module
+                                        LocationSource.PHONE -> R.string.auto_saved_phone
+                                        else -> R.string.saved_no_gps
+                                    })
                                 } catch (e: Exception) {
                                     message = context.getString(R.string.save_error, e.javaClass.simpleName)
                                 }

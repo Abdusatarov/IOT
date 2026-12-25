@@ -24,13 +24,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 import kotlinx.coroutines.flow.StateFlow
 
-import org.json.JSONObject
 
 import java.util.UUID
 
 
 
-data class SensorReading(val deviceId: String, val temperature: Double?, val humidity: Double?, val mq135Raw: Int)
+
 
 
 
@@ -67,6 +66,8 @@ class BleManager(private val context: Context) {
     private val scanTimeout = Runnable { stopScan(); if (_status.value.startsWith("Scanning")) _status.value = "Disconnected — retry scan" }
 
 
+
+    private val frames = BleJsonFrames()
 
     private var gatt: BluetoothGatt? = null
 
@@ -144,6 +145,7 @@ class BleManager(private val context: Context) {
 
             if (status == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
 
+                frames.reset()
                 _reading.value = null
 
                 _status.value = "Connected вЂ” requesting MTU..."
@@ -158,6 +160,7 @@ class BleManager(private val context: Context) {
 
                 reportError("Disconnected from device (GATT status: $status)")
 
+                frames.reset()
                 _reading.value = null
 
                 g.close()
@@ -356,6 +359,8 @@ class BleManager(private val context: Context) {
 
         gatt = null
 
+        frames.reset()
+        _reading.value = null
         _status.value = "Disconnected"
 
         _rawPayload.value = "Manually disconnected."
@@ -363,36 +368,19 @@ class BleManager(private val context: Context) {
     }
 
     private fun parse(bytes: ByteArray) {
-
-        val rawStr = try { String(bytes, Charsets.UTF_8).trim() } catch (_: Exception) { "" }
-
-        _rawPayload.value = rawStr
-
+        val elapsed = android.os.SystemClock.elapsedRealtime()
         try {
-
-            val o = JSONObject(rawStr)
-
-            _reading.value = SensorReading(
-
-                o.optString("device_id", "ESP32-001"),
-
-                if (o.isNull("temperature")) null else o.optDouble("temperature"),
-
-                if (o.isNull("humidity")) null else o.optDouble("humidity"),
-
-                o.optInt("mq135_raw", 0)
-
-            )
-
-            _status.value = "Connected - receiving data"
-            _reading.value?.let { onReading?.invoke(it, System.currentTimeMillis()) }
-
-        } catch (e: Exception) {
-
-            _status.value = "Invalid JSON: $rawStr"
-
+            for (json in frames.append(bytes, elapsed)) {
+                val value = SensorPayload.parse(json, elapsed)
+                _rawPayload.value = json
+                _reading.value = value
+                _status.value = "Connected - receiving data"
+                onReading?.invoke(value, System.currentTimeMillis())
+            }
+        } catch (_: Exception) {
+            frames.reset()
+            _status.value = "Invalid JSON: malformed sensor message"
         }
-
     }
 
     private fun hasPermissions(): Boolean = if (Build.VERSION.SDK_INT >= 31) ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED else ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

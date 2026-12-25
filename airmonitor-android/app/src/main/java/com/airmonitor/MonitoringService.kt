@@ -11,6 +11,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.airmonitor.data.Measurement
 import com.airmonitor.location.LocationHelper
+import com.airmonitor.location.LocationSelection
 import com.airmonitor.network.SyncScheduler
 import com.airmonitor.network.SyncEngine
 import kotlinx.coroutines.*
@@ -36,7 +37,7 @@ class MonitoringService: Service() {
             .any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
         val ble = Build.VERSION.SDK_INT < 31 || listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
             .all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
-        if (!gps || !ble) { runtime.collectionStatus.value = "Allow location and nearby devices, then start again"; stopSelf(); return START_NOT_STICKY }
+        if (!ble || (Build.VERSION.SDK_INT < 31 && !gps)) { runtime.collectionStatus.value = "Allow location and nearby devices, then start again"; stopSelf(); return START_NOT_STICKY }
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, UiLanguage.wrap(this).getString(R.string.collection_channel), NotificationManager.IMPORTANCE_LOW))
@@ -47,12 +48,12 @@ class MonitoringService: Service() {
                 .setContentText(UiLanguage.wrap(this).getString(R.string.notification_text))
                 .setContentIntent(open).setOngoing(true).addAction(android.R.drawable.ic_media_pause, UiLanguage.wrap(this).getString(R.string.stop), stop).build()
             ServiceCompat.startForeground(this, 101, notification,
-                if(Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+                if(Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (gps) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0) else 0)
             wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AirMonitor:collection").also { it.acquire() }
             started = true
             runtime.collecting.value = true
             runtime.collectionStatus.value = "Background collection active: every 10 seconds"
-            location.start { runtime.collectionStatus.value = it }
+            if (gps) location.start { runtime.collectionStatus.value = it }
             scope.launch {
                 runtime.ble.status.collect { status ->
                     android.util.Log.i("AirMonitorBLE", if (status.startsWith("Invalid JSON")) "Invalid sensor JSON" else status)
@@ -62,15 +63,20 @@ class MonitoringService: Service() {
                 val now = SystemClock.elapsedRealtime()
                 if (lastSample == 0L || now - lastSample >= 10_000L) {
                     lastSample = now
-                    val gpsPoint = location.current()
+                    val choice = LocationSelection.choose(reading.gps, reading.receivedElapsedMs, now, location.current())
+                    val gpsPoint = choice.point
                     val row = Measurement(UUID.randomUUID().toString(), reading.deviceId, reading.temperature,
                         reading.humidity, reading.mq135Raw, gpsPoint?.latitude, gpsPoint?.longitude,
-                        gpsPoint?.altitude, gpsPoint?.accuracy, receivedAt, false)
+                        gpsPoint?.altitude, gpsPoint?.accuracy, LocationSelection.measuredAt(choice, reading.gps, receivedAt), false)
                     scope.launch {
                         try {
                             runtime.db.measurementDao().insert(row)
                             android.util.Log.i("AirMonitorCollection", "Measurement saved automatically; gps=${gpsPoint != null}")
-                            runtime.collectionStatus.value = if(gpsPoint == null) "Saved automatically; fresh GPS unavailable" else "Saved automatically with GPS"
+                            runtime.collectionStatus.value = UiLanguage.wrap(this@MonitoringService).getString(when (choice.source) {
+                                com.airmonitor.location.LocationSource.MODULE -> R.string.auto_saved_module
+                                com.airmonitor.location.LocationSource.PHONE -> R.string.auto_saved_phone
+                                else -> R.string.auto_saved_no_gps
+                            })
                             SyncScheduler.now(applicationContext)
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch(error: Exception) { runtime.collectionStatus.value = "Save failed: ${error.javaClass.simpleName}" }

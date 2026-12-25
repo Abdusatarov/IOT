@@ -4,6 +4,7 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <DHT.h>
+#include <TinyGPS++.h>
 
 // =====================================================
 // ПИНЫ ESP32-C3 SUPERMINI
@@ -11,6 +12,9 @@
 
 #define DHT_PIN   3
 #define MQ135_PIN 0
+#define GPS_RX 20  // Module TX -> ESP RX
+#define GPS_TX 21  // Module RX -> ESP TX
+#define GPS_BAUD 9600
 
 // Сохранён тип из твоего старого рабочего кода.
 #define DHT_TYPE DHT22
@@ -67,8 +71,63 @@ String makeDeviceId() {
   "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 
 BLECharacteristic *pCharacteristic = nullptr;
+BLEServer *bleServer = nullptr;
 
 bool deviceConnected = false;
+
+// GPS is serviced on every loop pass, even while there is no BLE client.
+TinyGPSPlus gps;
+HardwareSerial gpsSerial(1);
+TinyGPSCustom gpRmcStatus(gps, "GPRMC", 2);
+TinyGPSCustom gnRmcStatus(gps, "GNRMC", 2);
+TinyGPSCustom gpGgaQuality(gps, "GPGGA", 6);
+TinyGPSCustom gnGgaQuality(gps, "GNGGA", 6);
+bool gpsCurrentFix = false;
+uint32_t lastGpsSentence = 0;
+uint32_t lastMeasurement = 0;
+bool firstMeasurement = true;
+
+void updateGPS() {
+  while (gpsSerial.available()) {
+    if (!gps.encode((char)gpsSerial.read())) continue;
+    if (gpRmcStatus.isUpdated()) { gpsCurrentFix = gpRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); }
+    if (gnRmcStatus.isUpdated()) { gpsCurrentFix = gnRmcStatus.value()[0] == 'A'; lastGpsSentence = millis(); }
+    if (gpGgaQuality.isUpdated()) { gpsCurrentFix = atoi(gpGgaQuality.value()) > 0; lastGpsSentence = millis(); }
+    if (gnGgaQuality.isUpdated()) { gpsCurrentFix = atoi(gnGgaQuality.value()) > 0; lastGpsSentence = millis(); }
+  }
+}
+
+bool gpsHasFix() {
+  return gpsCurrentFix && gps.location.isValid() && gps.location.age() < 5000 &&
+         (uint32_t)(millis() - lastGpsSentence) < 5000;
+}
+
+String gpsJson() {
+  const bool live = gpsHasFix();
+  String data = ",\"gps\":{\"status\":\"";
+  data += live ? "LIVE" : "SEARCHING";
+  data += "\",\"latitude\":";
+  data += live ? String(gps.location.lat(), 6) : "null";
+  data += ",\"longitude\":";
+  data += live ? String(gps.location.lng(), 6) : "null";
+  data += ",\"age_ms\":";
+  data += live ? String(gps.location.age()) : "null";
+  data += ",\"altitude_m\":";
+  data += live && gps.altitude.isValid() && gps.altitude.age() < 5000 ? String(gps.altitude.meters(), 1) : "null";
+  data += ",\"satellites\":";
+  data += gps.satellites.isValid() && gps.satellites.age() < 5000 ? String(gps.satellites.value()) : "null";
+  data += ",\"utc\":";
+  if (live && gps.date.isValid() && gps.time.isValid() && gps.date.age() < 5000 && gps.time.age() < 5000 &&
+      gps.date.year() >= 2020 && gps.date.year() <= 2099 && gps.time.second() < 60) {
+    char utc[32];
+    snprintf(utc, sizeof(utc), "\"%04d-%02d-%02dT%02d:%02d:%02d.%03dZ\"",
+             gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(), gps.time.minute(),
+             gps.time.second(), gps.time.centisecond() * 10);
+    data += utc;
+  } else data += "null";
+  // HDOP is not metre accuracy. Do not invent gps_accuracy_m from it.
+  return data + "}";
+}
 
 // =====================================================
 // СВЕТОДИОД
@@ -184,6 +243,9 @@ void setup() {
   Serial.println("================================");
 
   // Температура и влажность.
+  gpsSerial.setRxBufferSize(1024);
+  gpsSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_RX, GPS_TX);
+  Serial.println("GPS UART ready: RX20 TX21, 9600 baud");
   dht.begin();
   Serial.println("DHT sensor initialized");
 
@@ -196,7 +258,9 @@ void setup() {
   // Bluetooth.
   BLEDevice::init("ESP32-AIR-QUALITY");
 
+  BLEDevice::setMTU(256);
   BLEServer *pServer = BLEDevice::createServer();
+  bleServer = pServer;
   pServer->setCallbacks(new MyServerCallbacks());
 
   BLEService *pService =
@@ -236,6 +300,13 @@ void setup() {
 
 void loop() {
   updateLed();
+  updateGPS();
+  if (!firstMeasurement && (uint32_t)(millis() - lastMeasurement) < 2000) {
+    delay(1);
+    return;
+  }
+  firstMeasurement = false;
+  lastMeasurement = millis();
 
   float temperature = dht.readTemperature();
   float humidity = dht.readHumidity();
@@ -285,6 +356,7 @@ void loop() {
 
   json += "\"mq135_raw\":";
   json += String(mq135Raw);
+  json += gpsJson();
   json += "}";
 
   Serial.print("JSON: ");
@@ -292,8 +364,20 @@ void loop() {
 
   // Отправка одним уведомлением, как в старом коде.
   if (deviceConnected) {
+    // Newline framing plus MTU-sized chunks prevents truncating expanded GPS JSON.
+    String framed = json + "\n";
+    uint16_t mtu = bleServer->getPeerMTU(bleServer->getConnId());
+    size_t chunkSize = mtu >= 23 ? (size_t)(mtu - 3) : 20;
+    chunkSize = min(chunkSize, (size_t)180);
+    for (size_t offset = 0; offset < framed.length() && deviceConnected; offset += chunkSize) {
+      size_t length = min(chunkSize, framed.length() - offset);
+      pCharacteristic->setValue((uint8_t*)framed.c_str() + offset, length);
+      pCharacteristic->notify();
+      uint32_t waitStart = millis();
+      while ((uint32_t)(millis() - waitStart) < 12) { updateGPS(); updateLed(); delay(1); }
+    }
+    // A READ still returns the full JSON, rather than only the final fragment.
     pCharacteristic->setValue(json.c_str());
-    pCharacteristic->notify();
 
     Serial.println("BLE: DATA SENT");
     showTransmission();
@@ -301,11 +385,5 @@ void loop() {
     Serial.println("BLE: waiting for Android");
   }
 
-  // Пауза с работающей индикацией.
-  unsigned long startTime = millis();
-
-  while (millis() - startTime < 2000) {
-    updateLed();
-    delay(10);
-  }
+  updateGPS();
 }

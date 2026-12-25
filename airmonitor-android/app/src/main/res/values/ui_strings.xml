@@ -74,4 +74,12 @@
     <string name="sync_wait">Pending sync: %1$s. Will retry when online.</string>
     <string name="gps_unavailable">GPS unavailable; measurements still saved</string>
     <string name="climate_row">Temperature: %1$s   Humidity: %2$s</string>
+    <string name="gps_module_live">Location: GPS module — live fix</string>
+    <string name="gps_phone_fallback">GPS module searching or unavailable — using phone location when available</string>
+    <string name="gps_satellites">GPS module satellites: %1$s</string>
+    <string name="gps_module_coordinates">Module coordinates: %1$s</string>
+    <string name="auto_saved_module">Saved with GPS module coordinates</string>
+    <string name="auto_saved_phone">Saved with phone coordinates (GPS module not ready)</string>
+    <string name="gps_time_module">Measurement time: GPS UTC</string>
+    <string name="gps_time_phone">Measurement time: phone</string>
 </resources>

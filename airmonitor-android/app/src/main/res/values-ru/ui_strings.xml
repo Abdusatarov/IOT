@@ -74,4 +74,12 @@
     <string name="sync_wait">Ожидание отправки: %1$s. Повторим при наличии сети.</string>
     <string name="gps_unavailable">GPS недоступен; измерения сохраняются</string>
     <string name="climate_row">Температура: %1$s   Влажность: %2$s</string>
+    <string name="gps_module_live">Координаты: GPS-модуль — актуальная позиция</string>
+    <string name="gps_phone_fallback">GPS-модуль ищет спутники или недоступен — используем геолокацию телефона, если она доступна</string>
+    <string name="gps_satellites">Спутники GPS-модуля: %1$s</string>
+    <string name="gps_module_coordinates">Координаты модуля: %1$s</string>
+    <string name="auto_saved_module">Сохранено с координатами GPS-модуля</string>
+    <string name="auto_saved_phone">Сохранено с координатами телефона (GPS-модуль не готов)</string>
+    <string name="gps_time_module">Время измерения: GPS, UTC</string>
+    <string name="gps_time_phone">Время измерения: телефон</string>
 </resources>
