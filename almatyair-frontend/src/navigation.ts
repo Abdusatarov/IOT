@@ -13,3 +13,5 @@ export function readPreference(key:string,fallback:string){try{return localStora
 export function savePreference(key:string,value:string){try{localStorage.setItem(key,value)}catch{/* Settings remain available for this session. */}}
 
 export function useAnalysisDevice(){return useSyncExternalStore(subscribe,()=>currentPage()==='analytics'?new URLSearchParams(window.location.hash.split('?')[1]??'').get('device'):null,()=>null)}
+
+export function navigateHash(value:string){const next=value.startsWith('#')?value:'#'+value;if(window.location.hash===next)window.scrollTo({top:0});else window.location.hash=next}

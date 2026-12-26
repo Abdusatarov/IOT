@@ -10,3 +10,9 @@
 .air-map .leaflet-control-attribution a{color:var(--accent)}
 /* Filter basemap tiles only; measurement colors and overlays remain unchanged. */
 .app.dark .air-map .leaflet-tile-pane{filter:invert(.92) hue-rotate(180deg) saturate(.65) brightness(.82) contrast(.95)}
+
+.air-map .sensor-tooltip{padding:12px;min-width:192px;border-radius:12px;background:var(--surface);line-height:1.5;box-shadow:none}.sensor-tooltip strong{font-size:14px}.sensor-tooltip time,.sensor-tooltip .sensor-old{display:block;font-size:11px;color:var(--text-muted)}.sensor-tooltip dl{margin:8px 0 0;display:grid;gap:4px}.sensor-tooltip dl>div{display:flex;gap:16px;justify-content:space-between}.sensor-tooltip dt{color:var(--text-muted)}.sensor-tooltip dd{margin:0;font-variant-numeric:tabular-nums}.sensor-marker{cursor:pointer}.raw-overlay{image-rendering:auto}
+
+.station-cluster{display:grid;place-items:center;background:var(--surface);color:var(--accent);border:2px solid var(--accent);border-radius:50%;font:600 14px Inter,system-ui,sans-serif;box-shadow:0 0 0 4px color-mix(in srgb,var(--surface) 60%,transparent);cursor:pointer}.station-cluster.is-stale{color:var(--text-muted);border-color:#88928d}.station-cluster:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+
+.sensor-tooltip time,.sensor-tooltip .sensor-old{font-size:13px}

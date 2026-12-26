@@ -80,3 +80,78 @@ class SyncReceipt(Base):
     __table_args__ = {'sqlite_with_rowid': False}
     measurement_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     aggregate_id: Mapped[int | None] = mapped_column(ForeignKey('measurements.id', ondelete='SET NULL'))
+
+
+# The original measurements/receipts remain an untouched archive in dual mode.
+class DetailedMeasurement(Base):
+    __tablename__ = 'detailed_measurements'
+    __table_args__ = (Index('ix_detailed_device_time', 'device_id', 'measured_at'),
+                      Index('ix_detailed_device_hour', 'device_id', 'hour_start'))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    measurement_id: Mapped[UUID] = mapped_column(Uuid, unique=True, nullable=False)
+    device_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    temperature_c: Mapped[float | None] = mapped_column(Float(53))
+    humidity_pct: Mapped[float | None] = mapped_column(Float(53))
+    mq135_raw: Mapped[float | None] = mapped_column(BigInteger)
+    latitude: Mapped[float | None] = mapped_column(Float(53))
+    longitude: Mapped[float | None] = mapped_column(Float(53))
+    altitude_m: Mapped[float | None] = mapped_column(Float(53))
+    gps_accuracy_m: Mapped[float | None] = mapped_column(Float(53))
+    measured_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, index=True)
+    hour_start: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    sample_count: Mapped[int | None] = mapped_column(Integer)
+    synced: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    counts_toward_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+def uncalibrated_metrics():
+    return {'status': 'not_calibrated', 'algorithm_version': 'uncalibrated-v1',
+            'air_quality_index': None, 'pollution_level': None, 'co_ppm': None,
+            'nh3_ppm': None, 'no2_ppm': None, 'extra_metrics': {},
+            'error_code': None, 'processed_at': None}
+
+
+class HourlyMeasurement(Base):
+    __tablename__ = 'hourly_measurements'
+    __table_args__ = (Index('uq_hourly_device_hour', 'device_id', 'hour_start', unique=True),
+                      Index('ix_hourly_device_time', 'device_id', 'measured_at'),
+                      Index('ix_hourly_coordinates', 'latitude', 'longitude'))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    measurement_id: Mapped[UUID] = mapped_column(Uuid, unique=True, nullable=False)
+    device_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    hour_start: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    measured_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, index=True)
+    temperature_c: Mapped[float | None] = mapped_column(Float(53))
+    humidity_pct: Mapped[float | None] = mapped_column(Float(53))
+    mq135_raw: Mapped[float | None] = mapped_column(Float(53))
+    temperature_sum: Mapped[float | None] = mapped_column(Float(53))
+    temperature_count: Mapped[int | None] = mapped_column(Integer)
+    humidity_sum: Mapped[float | None] = mapped_column(Float(53))
+    humidity_count: Mapped[int | None] = mapped_column(Integer)
+    mq135_sum: Mapped[float | None] = mapped_column(Float(53))
+    mq135_count: Mapped[int | None] = mapped_column(Integer)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    latitude: Mapped[float | None] = mapped_column(Float(53))
+    longitude: Mapped[float | None] = mapped_column(Float(53))
+    altitude_m: Mapped[float | None] = mapped_column(Float(53))
+    gps_accuracy_m: Mapped[float | None] = mapped_column(Float(53))
+    gps_sample_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    synced: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    baseline_id: Mapped[int | None] = mapped_column(ForeignKey('measurements.id'))
+    detail_complete: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    detail_status: Mapped[str] = mapped_column(String(64), default='complete', nullable=False)
+    _metrics: Mapped[dict] = mapped_column('metrics', JSON, default=uncalibrated_metrics)
+
+    @property
+    def processed(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(**(self._metrics or uncalibrated_metrics()))
+
+
+class StorageState(Base):
+    __tablename__ = 'storage_state'
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)

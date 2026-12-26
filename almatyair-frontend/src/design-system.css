@@ -1,21 +1,22 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap');
 
 :root,.app,[data-theme="light"] {
- --bg:#F7F8FA; --surface:#FFFFFF; --border:#E4E7EC;
- --text:#101828; --text-muted:#667085; --accent:#0E7C86;
- --accent-soft:#E0F2F3; --warn:#B54708; --danger:#B42318;
+ --bg:#F6F7F5; --surface:#FFFFFF; --border:#E2E6E3;
+ --text:#17211E; --text-muted:#5C6964; --accent:#0F6B5C;
+ --accent-soft:#E6F2EE; --warn:#B54708; --danger:#B42318;
  --font-ui:'Inter',system-ui,sans-serif;
- --font-data:'JetBrains Mono',ui-monospace,monospace;
- --font-caption:12px; --font-body:14px; --font-lead:16px;
- --font-section:20px; --font-title:28px; --font-value:40px;
+ --font-data:'Inter',system-ui,sans-serif;
+ --font-caption:13px; --font-body:15px; --font-lead:18px;
+ --font-section:18px; --font-title:24px; --font-value:32px;
  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-6:24px; --space-8:32px;
  --radius-card:12px; --radius-control:8px; --transition:150ms ease;
+ --raw:#0F766E; --temperature:#B45309; --humidity:#5B4BB7;
  color-scheme:light;
 }
 .app.dark,[data-theme="dark"] {
- --bg:#0B0F14; --surface:#131A22; --border:#243040;
- --text:#E6EAF0; --text-muted:#8B98A9; --accent:#3CC4CF;
- --accent-soft:#11313A; --warn:#F79009; --danger:#F97066;
+ --bg:#0F1513; --surface:#171F1C; --border:#2A3531;
+ --text:#E8EEEB; --text-muted:#9AA8A2; --accent:#4FC3AD;
+ --accent-soft:#20352E; --warn:#F79009; --danger:#F97066;
+ --raw:#4FD1C5; --temperature:#F6AD55; --humidity:#A99BF5;
  color-scheme:dark;
 }
 body{font-family:var(--font-ui);font-size:var(--font-body);line-height:1.5;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}

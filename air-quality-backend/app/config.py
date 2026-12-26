@@ -10,3 +10,5 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
 
     hourly_storage: bool = False
+
+    dual_storage: bool = False

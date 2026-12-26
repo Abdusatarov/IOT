@@ -1,6 +1,6 @@
 # Air Monitor1.3-GPS — часы станции и5минут резерва
 
-APK: Script/releases/AirMonitor-1.3-GPS.apk, versionCode5. Полная прошивка: Script/firmware/AirMonitor_C3_GPS/AirMonitor_C3_GPS.ino. Основной скетч сохраняет ESP32-001; для другого устройства нужен другой ID. Пины не менялись: AM2301A GPIO3, MQ GPIO0, GPS RX20/TX21(модуль TX->20), UART9600, LED8. USB CDC Enabled.
+APK: Script/releases/AirMonitor-latest.apk, versionCode5. Полная прошивка: Script/firmware/AirMonitor_C3_GPS/AirMonitor_C3_GPS.ino. Основной скетч сохраняет ESP32-001; для другого устройства нужен другой ID. Пины не менялись: AM2301A GPIO3, MQ GPIO0, GPS RX20/TX21(модуль TX->20), UART9600, LED8. USB CDC Enabled.
 
 ## Как устроено время
 

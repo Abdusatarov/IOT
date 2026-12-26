@@ -1,71 +1,71 @@
-import {Suspense,useEffect,useMemo,useRef,useState} from 'react'
-import type {ReactNode} from 'react'
-import {ArrowDownRight,ArrowUpRight,ChevronDown,List,Maximize2,Minimize2,Minus,PanelLeftClose,Search} from 'lucide-react'
-import {average} from './live'
-import {readPreference,savePreference} from './navigation'
+import {lazy,Suspense,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
+import {ZoomIn} from 'lucide-react'
 import type {Reading} from './live'
-import {analysisGroups} from './analysisData'
+import {Button,EmptyState,ErrorState,SegmentedControl,Skeleton} from './components/UI'
 import {formatDateTime,formatValue} from './time'
-import HistoryChart from './HistoryChart'
-import {Button,Card,DeviceCombobox,EmptyState,ErrorState,Notice,SegmentedControl,Skeleton} from './components/UI'
-import './analysis-page.css'
-
-type Props={rows:Reading[];initialDevice?:string;loading?:boolean;error?:string;onRetry:()=>void;comparison?:(device:string)=>ReactNode}
-export default function Analysis({rows,initialDevice,loading=false,error='',onRetry,comparison}:Props){
- const [period,setPeriod]=useState(initialDevice?0:720),[search,setSearch]=useState(''),[device,setDevice]=useState(initialDevice??''),[deviceFilter,setDeviceFilter]=useState('Весь город'),[comparisonOpen,setComparisonOpen]=useState(false)
- const [fullscreen,setFullscreen]=useState(false),[listHidden,setListHidden]=useState(()=>readPreference('almatyair.analysisListHidden','0')==='1')
- const chart=useRef<HTMLElement>(null),fullButton=useRef<HTMLButtonElement>(null)
+import {navigateHash,readPreference,savePreference} from './navigation'
+import {isStale} from './mapFreshness'
+import {HOUR,metricStats} from './analysisClient'
+import {useAnalysis} from './useAnalysis'
+import {inDay,localDayWindow,validCalendarDate} from './calendarWindow'
+import {calendarDate} from './calendarData'
+import './analysis-v2.css'
+const Charts=lazy(()=>import('./AnalysisCharts'))
+const subscribe=(cb:()=>void)=>{window.addEventListener('hashchange',cb);return()=>window.removeEventListener('hashchange',cb)}
+const metrics=[{key:'mq135_raw' as const,label:'MQ-135 raw',unit:'raw'},{key:'temperature_c' as const,label:'Температура',unit:'°C'},{key:'humidity_pct' as const,label:'Влажность',unit:'%'}]
+export default function Analysis({devices,end,initialDevice,onDevice,loading,error,onRetry}:{devices:Reading[];end:string|null;initialDevice?:string;onDevice:(id:string)=>void;loading:boolean;error:string;onRetry:()=>void}){
+ const hash=useSyncExternalStore(subscribe,()=>window.location.hash),params=new URLSearchParams(hash.split('?')[1]??'')
+ const sortedDevices=useMemo(()=>[...devices].sort((a,b)=>Date.parse(b.measured_at)-Date.parse(a.measured_at)),[devices])
+ const preferred=readPreference('analysis-device',''),device=params.get('device')??initialDevice??(devices.some(r=>r.device_id===preferred)?preferred:sortedDevices[0]?.device_id??'')
+ const requested=Number(params.get('hours')??24),period=[24,168,720,0].includes(requested)?requested:24
+ const selectedEnd=devices.find(r=>r.device_id===device)?.measured_at??end
+ const requestedDay=params.get('day'),day=validCalendarDate(requestedDay)?requestedDay:null,dayWindow=day?localDayWindow(day):null
+ const to=dayWindow?.to??(selectedEnd?Date.parse(selectedEnd):0),from=dayWindow?.from??(period?to-period*HOUR:0),apiDevice=device==='Весь город'?'':device
+ const detailAllowed=!!device&&device!=='Весь город',detailRequested=['points','detailed'].includes(params.get('detail')??'hour'),individual=detailAllowed&&detailRequested
+ const resolution=individual?'detail' as const:'hour' as const
+ const data=useAnalysis(apiDevice,from,to,!!device&&!!to,resolution)
+ function changeDetail(points:boolean){const value=points?'detailed':'hour';const query=new URLSearchParams(params);query.set('device',device);query.set('hours',String(period));query.set('detail',value);navigateHash('/analytics?'+query)}
+ const [compare,setCompare]=useState(false),[full,setFull]=useState(false),[page,setPage]=useState(0),[gpsOpen,setGpsOpen]=useState(false)
+ const [clock,setClock]=useState(Date.now)
+ useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),30000);return()=>clearInterval(timer)},[])
+ const chart=useRef<HTMLElement>(null)
+ const previous=useAnalysis(apiDevice,from-(to-from),from,compare&&period>0&&!!device&&!!to,resolution)
+ const viewRows=useMemo(()=>{const source=data.matches?data.rows:[...data.partial].sort((a,b)=>Date.parse(a.measured_at)-Date.parse(b.measured_at));return day?inDay(source,from,to):source},[data.matches,data.rows,data.partial,day,from,to])
+ const latest=viewRows[viewRows.length-1]??devices.find(r=>r.device_id===device&&Date.parse(r.measured_at)>=from&&(day?Date.parse(r.measured_at)<to:Date.parse(r.measured_at)<=to))
+ const cards=useMemo(()=>metrics.map(m=>({...m,stats:metricStats(viewRows,m.key)})),[viewRows])
+ const delta=viewRows.length>=2&&viewRows[0].mq135_raw!==null&&viewRows[viewRows.length-1].mq135_raw!==null?viewRows[viewRows.length-1].mq135_raw!-viewRows[0].mq135_raw!:null
+ const gps=metricStats(data.matches?viewRows:[],'gps_accuracy_m')
+ const compareReady=compare&&data.matches&&previous.matches&&!previous.error&&!previous.busy
+ const comparisonRows=compareReady?(day?inDay(previous.rows,from-(to-from),from):previous.rows):[]
+ const compareEmpty=compareReady&&!comparisonRows.length
+ function change(id:string,hours:number,keepDay=false){savePreference('analysis-device',id);savePreference('analysis-hours',String(hours));savePreference('analysis-day',keepDay&&day?day:'');onDevice(id);setPage(0);setCompare(false);const q=new URLSearchParams({device:id,hours:String(hours)});if(keepDay&&day)q.set('day',day);if(detailRequested)q.set('detail','detailed');window.location.hash='/analytics?'+q}
  useEffect(()=>{
-  if(!fullscreen)return
-  const previous=document.activeElement as HTMLElement|null,overflow=document.body.style.overflow
-  document.body.style.overflow='hidden';document.body.classList.add('analysis-fullscreen-active')
-  const background=Array.from(document.querySelectorAll<HTMLElement>('.shell-sidebar,.shell-topbar,.shell-mobile-nav,.shell-welcome,.analysis-page-heading,.analysis-top-controls,.analysis-network-summary,.analysis-workspace-toolbar,.analysis-device-list,.analysis-period-comparison,.analysis-footnote,.analysis-refresh-error'))
-  const inert=background.map(node=>node.inert);background.forEach(node=>{node.inert=true})
-  fullButton.current?.focus({preventScroll:true})
-  const resizeFrame=requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))
-  function key(event:KeyboardEvent){
-   if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();setFullscreen(false)}
-   if(event.key==='Tab'){
-    const controls=Array.from(chart.current?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select,[tabindex="0"]')??[]).filter(node=>node.getClientRects().length)
-    const first=controls[0],last=controls[controls.length-1]
-    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}
-    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}
-   }
-  }
-  document.addEventListener('keydown',key)
-  return()=>{cancelAnimationFrame(resizeFrame);document.body.style.overflow=overflow;document.body.classList.remove('analysis-fullscreen-active');background.forEach((node,index)=>{node.inert=inert[index]});document.removeEventListener('keydown',key);if(previous?.isConnected)previous.focus({preventScroll:true})}
- },[fullscreen])
- function toggleList(){setListHidden(!listHidden);savePreference('almatyair.analysisListHidden',listHidden?'0':'1')}
-
- const {groups,count}=useMemo(()=>analysisGroups(rows,period),[rows,period])
- const selected=device?groups.find(group=>group.id===device):groups[0]
- const shown=groups.filter(group=>(deviceFilter==='Весь город'||group.id===deviceFilter)&&group.id.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
- const latest=groups.map(group=>group.latest)
- const devices=[...new Set(rows.map(row=>row.device_id))].sort()
- function filter(id:string){setDeviceFilter(id);if(id!=='Весь город')setDevice(id)}
- function choose(id:string){setDevice(id);chart.current?.scrollIntoView({block:'nearest'})}
- return <div className="analysis-page">
-  <div className="analysis-page-heading"><div><p>ИСТОРИЯ И СРАВНЕНИЕ</p><h1>Анализ измерений</h1><span>От общей картины — к истории отдельного устройства.</span></div><span className="analysis-data-label">MQ-135 raw · без калибровки</span></div>
-  <div className="analysis-top-controls"><DeviceCombobox devices={devices} value={deviceFilter} onChange={filter} label="Устройства в списке"/><div className="analysis-periods"><span className="ui-label">Период анализа</span><SegmentedControl label="Период анализа" value={String(period)} onChange={value=>setPeriod(Number(value))} options={[{value:'24',label:'Сутки'},{value:'168',label:'Неделя'},{value:'720',label:'Месяц'},{value:'0',label:'Вся история'}]}/></div></div>
-  {error&&rows.length>0&&<Notice kind="warning"><div className="analysis-refresh-error"><span>Не удалось обновить данные. Показана последняя загруженная история.</span><Button onClick={onRetry}>Повторить</Button></div></Notice>}
-  <section className="analysis-network-summary" aria-label="Сводка сети за период">{[
-   {label:'Устройства',value:groups.length.toLocaleString('ru-RU'),unit:'в выбранном периоде'},
-   {label:'Измерения',value:count.toLocaleString('ru-RU'),unit:'в выбранном периоде'},
-   {label:'Ср. температура',value:formatValue(average(latest.map(row=>row.temperature_c))),unit:'°C · последние показания'},
-   {label:'Ср. влажность',value:formatValue(average(latest.map(row=>row.humidity_pct))),unit:'% · последние показания'},
-  ].map(({label,value,unit})=><div key={label}><span>{label}</span>{loading&&!rows.length?<Skeleton style={{height:32,width:'50%'}}/>:<strong>{error&&!rows.length?'—':value}</strong>}<small>{unit}</small></div>)}</section>
-  {error&&!rows.length?<ErrorState onRetry={onRetry}/>:<><div className="analysis-workspace-toolbar"><Button variant="ghost" aria-expanded={!listHidden} aria-controls="analysis-device-list" onClick={toggleList}>{listHidden?<List size={18} strokeWidth={1.5}/>:<PanelLeftClose size={18} strokeWidth={1.5}/>}{listHidden?'Показать список':'Скрыть список'}</Button></div><div className={`analysis-workspace ${listHidden?'is-list-hidden':''}`}>
-
-   <Card className="analysis-device-list" id="analysis-device-list" hidden={listHidden}><div className="analysis-list-heading"><h2>Устройства</h2><span>{shown.length} из {groups.length}</span></div><div className="analysis-list-search"><Search size={18} strokeWidth={1.5} aria-hidden="true"/><input type="search" aria-label="Поиск по датчикам" placeholder="Найти устройство" value={search} onChange={event=>setSearch(event.target.value)}/></div>
-    {loading&&!rows.length?<div className="analysis-list-loading" role="status" aria-label="Загрузка списка устройств">{[0,1,2,3].map(i=><Skeleton key={i} style={{height:44}}/>)}</div>:<div className="analysis-devices-scroll"><table className="analysis-devices-table"><thead><tr><th scope="col">Устройство</th><th scope="col">raw</th><th scope="col">Время</th><th scope="col">Записей</th><th scope="col">Δ raw</th></tr></thead><tbody>{shown.map(({id,history,latest,delta})=>{const Delta=delta===null||delta===0?Minus:delta>0?ArrowUpRight:ArrowDownRight;return <tr key={id} data-selected={selected?.id===id}><td><button type="button" className="analysis-select-device" aria-label={`Выбрать ${id}`} aria-pressed={selected?.id===id} onClick={()=>choose(id)}>{id}</button>{history.some(row=>row.is_synthetic===true)&&<span className="analysis-demo">Есть демо</span>}</td><td className="analysis-cell-value">{formatValue(latest.mq135_raw)}</td><td><time dateTime={latest.measured_at}>{formatDateTime(latest.measured_at)}</time></td><td className="analysis-cell-value">{history.length.toLocaleString('ru-RU')}</td><td className="analysis-cell-value"><span className="analysis-delta"><Delta size={14} strokeWidth={1.5} aria-hidden="true"/>{delta!==null&&delta>0?'+':''}{formatValue(delta)}</span></td></tr>})}</tbody></table>{!shown.length&&<EmptyState title={groups.length?'Устройства не найдены':'Нет измерений за этот период'} description="Измените поиск, устройство или период анализа."/>}</div>}
-    <p className="analysis-table-mobile-hint">Таблицу можно прокручивать по горизонтали.</p>
-    <p className="analysis-list-note">Δ raw — разница между первым и последним доступными значениями за период. Время Алматы.</p>
-   </Card>
-   <section className={`ui-card analysis-history ${fullscreen?'is-fullscreen':''}`} ref={chart} role={fullscreen?'dialog':undefined} aria-modal={fullscreen||undefined} aria-label="Подробный график датчика"><div className="analysis-history-heading"><div><span className="ui-label">История устройства</span><h2>{selected?.id||device||'Выберите устройство'}</h2></div><div className="analysis-history-actions">{fullscreen&&<label className="analysis-fullscreen-period">Период<select aria-label="Период полноэкранного графика" value={period} onChange={event=>setPeriod(Number(event.target.value))}>{[{value:24,label:'Сутки'},{value:168,label:'Неделя'},{value:720,label:'Месяц'},{value:0,label:'Вся история'}].map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}<button ref={fullButton} type="button" className="ui-button ui-button--ghost analysis-fullscreen-toggle" aria-label={fullscreen?'Закрыть полный экран':'Во весь экран'} aria-expanded={fullscreen} onClick={()=>setFullscreen(!fullscreen)}>{fullscreen?<Minimize2 size={18} strokeWidth={1.5}/>:<Maximize2 size={18} strokeWidth={1.5}/>}<span>{fullscreen?'Закрыть':'Во весь экран'}</span></button></div></div>
-    {loading&&!rows.length?<div className="analysis-history-loading" role="status" aria-label="Загрузка истории"><Skeleton style={{height:44}}/><Skeleton style={{height:320}}/></div>:<HistoryChart key={selected?.id??device} rows={selected?.history??[]}/>}
-   </section>
-  </div></>}
-  {comparison&&<details className="analysis-period-comparison" open={comparisonOpen} onToggle={event=>setComparisonOpen(event.currentTarget.open)}><summary><span>Сравнение периодов MQ-135</span><ChevronDown size={18} strokeWidth={1.5} aria-hidden="true"/></summary>{comparisonOpen&&<Suspense fallback={<div className="analysis-comparison-loading" role="status" aria-label="Загрузка сравнения"><Skeleton style={{height:240}}/></div>}>{comparison(selected?.id||device||'Весь город')}</Suspense>}</details>}
-  <p className="analysis-footnote">Сводка относится ко всей сети за выбранный период. Фильтр и поиск меняют список устройств; график показывает выделенное устройство. Периоды отсчитываются от последней записи в базе.</p>
+  if(!full)return
+  const overflow=document.body.style.overflow,previous=document.activeElement as HTMLElement|null;document.body.style.overflow='hidden';chart.current?.querySelector<HTMLButtonElement>('button')?.focus()
+  function key(e:KeyboardEvent){if(e.key==='Escape'){e.preventDefault();setFull(false)}if(e.key==='Tab'){const nodes=Array.from(chart.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])')??[]);if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes[nodes.length-1]?.focus()}else if(!e.shiftKey&&document.activeElement===nodes[nodes.length-1]){e.preventDefault();nodes[0]?.focus()}}}
+  document.addEventListener('keydown',key);return()=>{document.body.style.overflow=overflow;document.removeEventListener('keydown',key);previous?.focus()}
+ },[full])
+ const chartWindow=data.rows.length&&data.loadedWindow?data.loadedWindow:{device:apiDevice,from,to,resolution}
+ const chartRows=data.rows.length?(day?inDay(data.rows,chartWindow.from,chartWindow.to):data.rows):viewRows
+ const chartPeriod=chartWindow.from===0?'all':String(Math.round((chartWindow.to-chartWindow.from)/HOUR))
+ const rows=[...(day?inDay(data.rows,chartWindow.from,chartWindow.to):data.rows)].reverse(),maxPage=Math.max(0,Math.ceil(rows.length/25)-1),currentPage=Math.min(page,maxPage)
+ const stale=latest&&isStale(latest,clock)
+ return <div className="analysis-v2">
+  <header className="a-heading"><h1>Анализ</h1><label className="a-device"><span>Устройство</span><select aria-label="Устройство анализа" value={device} onChange={e=>change(e.target.value,period,true)}>{!devices.length&&<option value="">{loading?'Загрузка устройств…':error?'Нет соединения':'Нет устройств'}</option>}{(day||device==='Весь город')&&<option value="Весь город">Все устройства</option>}{sortedDevices.map(r=><option key={r.device_id} value={r.device_id}>{r.device_id} · {formatDateTime(r.measured_at)}</option>)}</select></label><SegmentedControl label="Период анализа" value={day?'day':String(period)} onChange={v=>{if(v!=='day')change(device,Number(v))}} options={[{value:'24',label:'Сутки'},{value:'168',label:'Неделя'},{value:'720',label:'Месяц'},{value:'0',label:'Всё'},...(day?[{value:'day',label:calendarDate(day)}]:[])]}/></header>
+  {day&&<p className="a-muted a-day-caption">Выбранный день: {calendarDate(day)} · 00:00–24:00 Алматы. Записи следующих суток в этот день не включены.</p>}{(error||data.error)&&<><ErrorState onRetry={()=>{onRetry();data.reload()}}/>{data.rows.length>0&&<p className="a-muted" role="status">Показаны ранее загруженные данные. Обновление не удалось.</p>}</>}
+  <div className="a-cards">{cards.map(m=><section className="a-card" key={m.key} data-metric={m.key}><span className="a-label">{m.label}</span>{loading&&!latest?<Skeleton style={{height:44}}/>:<div className="a-value">{formatValue(latest?.[m.key]??null)}<small>{m.unit}</small></div>}<dl className="a-stats">{[['Мин.',m.stats?.min],['Среднее',m.stats?.avg],['Макс.',m.stats?.max]].map(([name,value])=><div key={name}><dt>{name}</dt><dd>{data.busy&&!viewRows.length?'…':formatValue(typeof value==='number'?value:null)}</dd></div>)}</dl><time>{latest?formatDateTime(latest.measured_at):'Нет записи за период'}</time>{m.key==='mq135_raw'&&<small className="a-delta">Δ raw: {delta!==null&&delta>0?'+':''}{formatValue(delta)}</small>}{latest?.hour_start&&clock>=Date.parse(latest.hour_start)&&clock<Date.parse(latest.hour_start)+HOUR&&<small className="a-hour">Час не завершён</small>}{stale&&<small className="a-hour">Давно не обновлялось</small>}</section>)}</div>
+  <section className={`a-chart-block ${full?'a-fullscreen':''}`} ref={chart} role={full?'dialog':undefined} aria-modal={full||undefined} aria-label="Графики измерений">
+   <div className="a-section-heading"><div><h2>{chartWindow.device||'Все устройства'}</h2><span className="a-muted">{day&&data.matches?calendarDate(day):chartPeriod==='all'?'Вся сохранённая история':`${Number(chartPeriod)/24} дн.`} · Алматы, UTC+5</span></div><div className="a-actions"><Button aria-pressed={compare} disabled={!period||compareEmpty} onClick={()=>setCompare(v=>!v)}>{compareEmpty?'Нет данных за предыдущий период':compare?'Убрать сравнение':'Сравнить с предыдущим'}</Button><Button onClick={()=>setFull(v=>!v)}>{full?'Закрыть полный экран':'Во весь экран'}</Button></div></div>
+   <div className="a-detail-control"><label><input type="checkbox" checked={individual} disabled={!detailAllowed} aria-describedby="analysis-detail-hint" onChange={event=>changeDetail(event.target.checked)}/><ZoomIn size={18} aria-hidden="true"/><span>Подробно</span></label><p id="analysis-detail-hint">{!detailAllowed?'Выберите одно устройство, чтобы увидеть его подробные измерения.':individual?`${data.matches?viewRows.length.toLocaleString('ru-RU'):'…'} подробных записей за выбранный период. Исходные значения и время, без объединения по часам.`:'Сначала показаны часовые средние. Подробные измерения загружаются только после включения этого режима.'}</p></div>
+   <p className="a-muted">Источник графика: {chartWindow.resolution==='detail'?'подробные измерения':'часовые средние'}{!data.matches?' · предыдущие данные, обновляем выбор':''}.</p>
+   {previous.error&&compare&&<ErrorState onRetry={previous.reload}/>}
+   {data.busy&&<p className="a-loading" role="status">{data.rows.length?'Обновляем период… Старый график временно показан бледнее.':'Загружаем показания…'}</p>}
+   {compare&&previous.busy&&<p className="a-loading" role="status">Загружаем предыдущий период…</p>}
+   <div className={(data.busy||!data.matches&&!!data.error)&&data.rows.length?'a-stale-chart':''} aria-busy={data.busy}>{chartRows.length?<Suspense fallback={<ChartSkeleton/>}><Charts key={`${chartWindow.device}:${chartPeriod}:${day?chartWindow.from:''}:${chartWindow.resolution}`}  individual={chartWindow.resolution==='detail'} rows={chartRows} previous={comparisonRows} from={chartWindow.from} to={chartWindow.to}/></Suspense>:data.busy||loading?<ChartSkeleton/>:<EmptyState title="Нет измерений за выбранный период" description="Попробуйте другое устройство, неделю, месяц или всю историю."/>}</div>
+   <p className="a-calibration">Относительный сигнал датчика, не AQI и не ppm. Статистика — по сохранённым записям.</p>
+  </section>
+  <details className="a-table-block"><summary>Таблица значений <span>{data.matches?rows.length.toLocaleString('ru-RU'):'…'} записей</span></summary><table><thead><tr><th>Время</th><th>raw</th><th>°C</th><th>%</th><th>Отсчёты</th></tr></thead><tbody>{rows.slice(currentPage*25,(currentPage+1)*25).map(r=><tr key={r.measurement_id}><td>{formatDateTime(r.measured_at)}</td><td>{formatValue(r.mq135_raw)}</td><td>{formatValue(r.temperature_c)}</td><td>{formatValue(r.humidity_pct)}</td><td>{r.sample_count??'—'}</td></tr>)}</tbody></table><div className="a-pagination"><Button disabled={!currentPage} onClick={()=>setPage(p=>p-1)}>Назад</Button><span>{currentPage+1} / {maxPage+1}</span><Button disabled={currentPage>=maxPage} onClick={()=>setPage(p=>p+1)}>Далее</Button></div></details>
+  <details className="a-table-block" onToggle={event=>setGpsOpen(event.currentTarget.open)}><summary>Точность GPS</summary><p className="a-muted">Точность, заявленная источником координат. Отсутствующее значение не означает 0 метров.</p><div className="a-gps">Мин.: {formatValue(gps?.min??null)} м · Среднее: {formatValue(gps?.avg??null)} м · Макс.: {formatValue(gps?.max??null)} м</div>{gpsOpen&&(data.busy?<Skeleton className="a-plot"/>:gps&&data.matches?<Suspense fallback={<Skeleton className="a-plot"/>}><Charts gpsOnly individual={individual} rows={viewRows} previous={[]} from={from} to={to}/></Suspense>:<EmptyState title="Нет данных о точности GPS" description="Для выбранного периода источник не передал gps_accuracy_m."/>)}</details>
  </div>
 }
+function ChartSkeleton(){return <div className="a-panels" role="status" aria-label="Загрузка трёх графиков">{[0,1,2].map(i=><Skeleton key={i} className="a-plot"/>)}</div>}

@@ -1,0 +1,20 @@
+{
+  "snapshot_created_at_utc": "2026-12-26T12:13:25.556885Z",
+  "format": "gzip-compressed SQLite consistent backup",
+  "file": "air_quality.db.gz",
+  "compressed_bytes": 30906863,
+  "sqlite_bytes": 126136320,
+  "compressed_sha256": "8b182ec3422b84715bca5c42cf3a3408f648803ea58013f146ae3d9d7b949b6f",
+  "sqlite_sha256": "89b08a8f626ed6d95034c8eb13e02ace552e224a74d804561423f785e78fd6d9",
+  "integrity_check": "ok",
+  "counts": {
+    "measurements": 73823,
+    "processed_measurements": 73823,
+    "sync_receipts": 4037,
+    "detailed_measurements": 78507,
+    "hourly_measurements": 72031
+  },
+  "contains_gps_coordinates": true,
+  "contains_original_and_hourly_measurements": true,
+  "publication_authorized_by_project_owner": true
+}

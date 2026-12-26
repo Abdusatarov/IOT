@@ -357,6 +357,9 @@ class Panel:
             subprocess.run([sys.executable, '-m', 'alembic', 'upgrade', 'head'], cwd=BACKEND,
                            env=env, stdout=self.log, stderr=self.log, check=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
+            subprocess.run([sys.executable, str(SCRIPT / 'prepare-dual-storage.py')], cwd=BACKEND,
+                           env=env, stdout=self.log, stderr=self.log, check=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
             if self.closing:
                 return
             self.process = subprocess.Popen([sys.executable, '-m', 'app'], cwd=BACKEND,

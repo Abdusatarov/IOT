@@ -1,0 +1,15 @@
+const fs=require('node:fs'),ts=require('typescript'),assert=require('node:assert/strict');
+function moduleTS(file,dependencies={}){const out=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const exports={};new Function('exports','require',out)(exports,id=>dependencies[id]??require(id));return exports}
+const client=moduleTS('src/analysisClient.ts'),{HOUR}=client;
+const {individualSeries,shiftIndividualSeries,pointTickStep}=moduleTS('src/individualSeries.ts',{'./analysisClient':client});
+const {analysisSeries}=moduleTS('src/analysisSeries.ts',{'./analysisClient':client});
+const {formatPointTime,pointAxisTime}=moduleTS('src/time.ts');
+const from=Date.parse('2026-12-25T10:00:00Z'),to=from+24*HOUR;
+const row=(id,delta,raw)=>({measurement_id:id,device_id:'TEST',measured_at:new Date(from+delta).toISOString(),mq135_raw:raw,temperature_c:0,humidity_pct:0,gps_accuracy_m:null,sample_count:null,hour_start:null});
+const rows=[row('a',1000,10),row('b',2000,20),row('c',2000,30),row('d',3*HOUR+1000,null),{...row('e',3*HOUR+2000,40),hour_start:new Date(from+3*HOUR).toISOString(),sample_count:200},row('before',-1,99),row('after',24*HOUR+1,99)];
+const original=JSON.stringify(rows),points=individualSeries(rows,from,to),saved=points.filter(p=>p.measurement_id);
+assert.equal(saved.length,5);assert.deepEqual(saved.map(p=>p.measurement_id),['a','b','c','d','e']);assert.equal(saved[0].time,from+1000);assert.equal(saved[1].time,saved[2].time,'distinct records with equal timestamp retained');assert.deepEqual(saved.map(p=>p.mq135_raw),[10,20,30,null,40]);assert.equal(saved[0].temperature_c,0);assert.equal(saved[0].humidity_pct,0);assert.equal(saved[0].count,null);assert.equal(saved[4].count,200);assert(saved[4].hour_start);assert.equal(points.length,6,'missing full hours produce a null break');assert.equal(points[3].mq135_raw,null);assert.equal(points[3].temperature_c,null);assert.equal(points[3].count,null);
+const hourly=analysisSeries(rows,from,to);assert.equal(hourly.find(p=>p.mq135_raw!==null).mq135_raw,20,'hour mode still averages same-hour records');assert(points.every(p=>p.time>=from&&p.time<=to));assert.equal(JSON.stringify(rows),original,'input untouched');
+const shifted=shiftIndividualSeries(points,24*HOUR);assert.equal(shifted.length,points.length);assert.equal(shifted[2].measurement_id,'c');assert.equal(shifted[2].time,points[2].time+24*HOUR);assert.equal(shifted[2].previousRaw,30);assert.equal(shifted[2].mq135_raw,null);assert.equal(points[2].mq135_raw,30);
+assert.equal(pointTickStep(60000),10000);assert.equal(pointTickStep(24*HOUR),4*HOUR);assert.equal(pointTickStep(500),1000);assert.match(formatPointTime(from+1000),/15:00:01/);assert.match(pointAxisTime(from+2000,60000),/15:00:02/);
+console.log('PASS: exact timestamps/values; duplicate timestamps retained; no averaging/decimation; null gaps; zero values; hourly source metadata and sample_count; immutable inputs; separate comparison timestamps; second-level axis and tooltip. No network/database writes.');

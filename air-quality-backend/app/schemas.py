@@ -60,6 +60,7 @@ class SyncResult(BaseModel):
     duplicates: int
     rejected: int
     results: list[ItemResult]
+    storage: dict[str, Any] | None = None
 
 
 class MetricsOut(BaseModel):

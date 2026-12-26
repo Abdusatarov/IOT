@@ -1,0 +1,29 @@
+import {useEffect,useRef,useState} from 'react'
+import {X} from 'lucide-react'
+import {formatDateTime} from '../time'
+import {Button} from './UI'
+import {importMeasurements,parseImportText} from '../importClient'
+import type {ImportProgress} from '../importClient'
+import './DataImport.css'
+export default function DataImport({onClose}:{onClose:()=>void}){
+ const [items,setItems]=useState<unknown[]>([]),[filename,setFilename]=useState(''),[key,setKey]=useState(''),[reading,setReading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[progress,setProgress]=useState<ImportProgress|null>(null)
+ const box=useRef<HTMLElement>(null),controller=useRef<AbortController|null>(null),fileRead=useRef<AbortController|null>(null),closeRef=useRef<()=>void>(()=>{})
+ function close(){if(busy){controller.current?.abort();setBusy(false);setMessage('Остановлено. Уже принятые измерения остались в базе.');return}onClose()}
+ useEffect(()=>{closeRef.current=close})
+ useEffect(()=>{
+  const previous=document.activeElement as HTMLElement|null,overflow=document.body.style.overflow;document.body.style.overflow='hidden';box.current?.querySelector<HTMLButtonElement>('button')?.focus()
+  function keyboard(event:KeyboardEvent){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeRef.current()}if(event.key==='Tab'){const nodes=Array.from(box.current?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled])')??[]),first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}
+  document.addEventListener('keydown',keyboard);return()=>{controller.current?.abort();fileRead.current?.abort();document.body.style.overflow=overflow;document.removeEventListener('keydown',keyboard);previous?.focus()}
+ },[])
+ async function choose(file:File|undefined){
+  fileRead.current?.abort();const read=new AbortController();fileRead.current=read;setReading(false);setItems([]);setError('');setMessage('');setProgress(null);setFilename(file?.name??'');if(!file)return
+  if(file.size>100*1024*1024){setError('Выберите файл размером до 100 МБ.');return}
+  setReading(true)
+  try{const parsed=parseImportText(await file.text());if(!read.signal.aborted)setItems(parsed)}catch(reason){if(!read.signal.aborted)setError(reason instanceof Error?reason.message:'Не удалось прочитать JSON.')}finally{if(!read.signal.aborted)setReading(false)}
+ }
+ async function send(){
+  const ctl=new AbortController();controller.current=ctl;setBusy(true);setError('');setMessage('')
+  try{const result=await importMeasurements(items,key.trim(),ctl.signal,setProgress);if(!ctl.signal.aborted)setMessage(`Импорт завершён: ${result.accepted} принято, ${result.duplicates} повторов, ${result.rejected} отклонено.`)}catch(reason){if(!ctl.signal.aborted)setError((reason instanceof Error?reason.message:'Ошибка соединения.')+' Часть измерений могла сохраниться. Те же measurement_id можно отправить повторно без дубликатов.')}finally{if(!ctl.signal.aborted)setBusy(false)}
+ }
+ return <div className="admin-import-overlay" onClick={event=>{if(event.target===event.currentTarget)close()}}><section className="admin-import-dialog" ref={box} role="dialog" aria-modal="true" aria-labelledby="import-title"><header><h2 id="import-title">Импорт измерений</h2><Button variant="ghost" className="ui-icon-button" aria-label="Закрыть импорт" onClick={close}><X size={20}/></Button></header><p>Измерения из файла будут отправлены в базу этого сервера. Повторы не увеличивают часовые средние. Недостающие подробные записи восстанавливаются отдельно; неполный старый час сохраняет прежнее среднее.</p><label>Файл JSON <input type="file" accept=".json,application/json" disabled={busy} onChange={event=>void choose(event.currentTarget.files?.[0])}/></label><small>Массив измерений или объект measurements. До 100 МБ. Поля и значения проверяет сервер.</small>{filename&&<p>{reading?'Читаем файл…':`${filename} · ${items.length.toLocaleString('ru-RU')} измерений`}</p>}<label>Ключ доступа, если настроен<input type="password" autoComplete="off" value={key} disabled={busy} onChange={event=>setKey(event.target.value)}/></label>{error&&<p className="admin-import-error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}{progress&&<div aria-live="polite"><progress max={progress.total} value={progress.sent}/><p>{progress.sent.toLocaleString('ru-RU')} из {progress.total.toLocaleString('ru-RU')} обработано</p><p>Принято: {progress.accepted} · Повторы: {progress.duplicates} · Отклонено: {progress.rejected}</p>{progress.storage&&<><p>Подробных записей сохранено: {progress.storage.detailedSaved} · Часов пересчитано: {progress.storage.rebuiltHours}</p>{progress.storage.incompleteHours.length>0&&<details><summary>Неполные часы: {progress.storage.incompleteHours.length} — прежние средние сохранены</summary>{progress.storage.incompleteHours.map(hour=><p key={hour.device_id+'@'+hour.hour_start}>{hour.device_id} · {formatDateTime(hour.hour_start)} Алматы · не хватает {hour.missing??'—'} записей · {hour.reason==='baseline_values_conflict'?'Значения не совпали с исходным средним':hour.reason==='baseline_receipt_count_mismatch'?'Полноту нельзя подтвердить по серверным квитанциям':'Нужен полный набор исходных записей'}</p>)}</details>}</>}{progress.issues.length>0&&<details><summary>Причины отклонения</summary>{progress.issues.map(issue=><p key={issue.index}>Запись {issue.index+1}: {issue.message}</p>)}</details>}</div>}<footer><Button onClick={close}>{busy?'Остановить отправку':'Закрыть'}</Button><Button variant="primary" disabled={!items.length||reading||busy} onClick={()=>void send()}>{busy?'Отправляем…':'Импортировать в базу'}</Button></footer></section></div>
+}
